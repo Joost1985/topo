@@ -20,6 +20,12 @@
   .tabs button{border:2px solid var(--green);background:#fff;color:var(--green);border-radius:999px;padding:6px 14px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
   .tabs button.on{background:var(--green);color:#fff}
   .tabs .spacer{flex:1}
+  .typeonly{display:flex;align-items:center;gap:6px;font-weight:700;color:var(--green);font-size:15px;padding:0 6px;cursor:pointer}
+  .typeonly input{width:20px;height:20px;accent-color:var(--green)}
+  .namerow{display:flex;gap:10px;flex-wrap:wrap}
+  .namerow input{flex:1;min-width:180px;font-size:22px;padding:10px 12px;border-radius:12px;border:3px solid var(--line);font-family:inherit}
+  .namerow input:focus{outline:none;border-color:var(--blue)}
+  .pattern{font-family:Georgia,serif;font-size:22px;letter-spacing:3px;margin-top:10px;color:var(--blue)}
   main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(300px,1fr);gap:18px;padding:14px 18px 24px;max-width:1200px;margin:0 auto}
   @media (max-width:700px){ main{grid-template-columns:1fr;padding:10px} .question{font-size:22px} }
   .mapwrap{position:relative;border-radius:14px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.12);background:#f5f2ec;user-select:none;-webkit-user-select:none;touch-action:none}
@@ -114,6 +120,7 @@
   <button data-set="eiland">Eilanden (A–E)</button>
   <button data-set="streek">Streken (F–L)</button>
   <button data-set="zwak">🔁 Mijn lastige</button>
+  <label class="typeonly"><input type="checkbox" id="typeOnly"> ✍️ Alles intypen</label>
   <span class="spacer"></span>
   <button id="ovBtn">⭐ Wat ken ik al?</button>
 </div>
@@ -288,6 +295,7 @@ const KEY='topo-mees-v1';
 let S = {stats:{}, good:0, bad:0, own:{}};
 try{ const raw=localStorage.getItem(KEY); if(raw) S=Object.assign(S,JSON.parse(raw)); }catch(e){}
 if(S.qn==null) S.qn=0;
+if(S.typeOnly==null) S.typeOnly=false;
 ITEMS.forEach(i=>{ const s=S.stats[i.k]||(S.stats[i.k]={g:0,f:0,row:0}); if(s.box==null) s.box=0; if(s.due==null) s.due=0; });
 // na hoeveel vragen komt een naam terug, per 'bakje': hoe vaker goed, hoe langer de pauze
 const INTERVAL=[3,5,9,15,24,36];
@@ -340,8 +348,7 @@ function spot(it,cls,tag){
 
 function next(){
   showLabels(); cur=pick(); history.push(cur.k); S.qn++;
-  const modes=['typ','tik','kies','raad'];
-  mode=modes[Math.floor(Math.random()*4)];
+  mode=chooseMode(S.stats[cur.k]);
   answered=false; tries=0; wrongThisQ=false;
   clearSpots(); map.classList.remove('clickable');
   $('feedback').className='feedback'; $('feedback').innerHTML='';
@@ -355,11 +362,19 @@ function next(){
       <div class="hint">Let op: wateren hebben een <b>kleine letter</b>, eilanden en streken een <b>HOOFDLETTER</b>.</div>`;
     const inp=$('inp'); setTimeout(()=>inp.focus(),50);
     const go=()=>{ const v=inp.value.trim(); if(!v) return; checkLetter(v); };
-    $('chk').onclick=go; inp.onkeydown=e=>{ if(e.key==='Enter') go(); };
+    $('chk').onclick=go; inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); go(); } };
   } else if(mode==='tik'){
     $('qtype').textContent='Tik op de kaart';
     $('question').innerHTML=`Waar ligt <span class="name">${cur.n}</span>? Tik op de goede letter.`;
     map.classList.add('clickable');
+  } else if(mode==='naam'){
+    $('qtype').textContent='Typ de naam';
+    $('question').innerHTML=`Wat is <span class="letterbig">${cur.k}</span>? <span style="font-size:17px;color:var(--muted);font-weight:600">(zie het oranje rondje)</span>`;
+    spot(cur,'target'); area.innerHTML=nameInput(); bindName();
+  } else if(mode==='raadtyp'){
+    $('qtype').textContent='Raadsel · typ de naam';
+    $('question').innerHTML=RAADSEL[cur.k];
+    area.innerHTML=nameInput(); bindName();
   } else if(mode==='raad'){
     $('qtype').textContent='Raadsel';
     $('question').innerHTML=RAADSEL[cur.k];
@@ -374,6 +389,53 @@ function next(){
     area.innerHTML='<div class="options">'+opts.map(o=>`<button data-k="${o.k}">${o.n}</button>`).join('')+'</div>';
     area.querySelectorAll('button').forEach(b=>b.onclick=()=>checkChoice(b));
   }
+}
+// vraagvorm hangt af van hoe goed hij de naam kent: eerst meerkeuze, later zelf intypen
+function chooseMode(st){
+  let w;
+  if(S.typeOnly || st.box>=2) w={tik:25,typ:20,naam:35,raadtyp:20};
+  else if(st.box===1) w={kies:15,raad:15,tik:25,typ:20,naam:15,raadtyp:10};
+  else w={kies:30,raad:25,tik:25,typ:20};
+  const tot=Object.values(w).reduce((a,b)=>a+b,0); let r=Math.random()*tot;
+  for(const [m,v] of Object.entries(w)){ r-=v; if(r<=0) return m; }
+  return 'tik';
+}
+const norm=t=>t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z]/g,'');
+function lev(a,b){ const d=Array.from({length:a.length+1},(_,i)=>[i]); for(let j=1;j<=b.length;j++) d[0][j]=j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  return d[a.length][b.length]; }
+const ALT={K:['biesbosch'],m:['amsterdamrijnkanaal','amsterdamsrijnkanaal'],L:['zeeuwsvlaanderen']};
+function nameMatch(v,it){
+  const n=norm(v); if(!n) return 'leeg';
+  const goal=[norm(it.n),...(ALT[it.k]||[])];
+  if(goal.includes(n)) return 'exact';
+  const tol=norm(it.n).length<=6?1:2;
+  if(goal.some(g=>lev(n,g)<=tol)) return 'bijna';
+  return 'fout';
+}
+function pattern(it){ return it.n.split('').map((ch,i)=>i===0?ch:(/[ \-]/.test(ch)?ch:'_')).join(''); }
+function nameInput(){
+  return `<div class="namerow"><input id="ninp" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Typ de naam…"><button class="btn" id="nchk">Check</button></div><div class="pattern" id="pat"></div>`;
+}
+function bindName(){
+  const inp=$('ninp'); setTimeout(()=>inp.focus(),50);
+  const go=()=>{ if(inp.value.trim()) checkName(inp.value); };
+  $('nchk').onclick=go; inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); go(); } };
+}
+function checkName(v){
+  if(answered) return;
+  const m=nameMatch(v,cur);
+  if(m==='exact'||m==='bijna'){
+    clearSpots(); spot(cur,'good'); good();
+    if(m==='bijna') $('feedback').innerHTML+=`<br>✏️ Bijna goed gespeld! Je schrijft het zo: <b>${cur.n}</b>`;
+    $('ninp').disabled=true; return;
+  }
+  const other=ITEMS.find(i=>i!==cur && ['exact','bijna'].includes(nameMatch(v,i)));
+  let msg=other?`<b>Niet goed.</b> ${other.n} is letter ${other.k}.`:`<b>Niet goed.</b>`;
+  if(tries<1){ msg+=' Kijk naar de hint en probeer het nog eens!'; $('pat').textContent='Hint: '+pattern(cur); }
+  if(other){ clearSpots(); if(mode==='naam') spot(cur,'target'); spot(other,'bad',`${other.k} = ${other.n}`); }
+  bad(msg);
+  const inp=$('ninp'); if(inp && !answered){ inp.select(); inp.focus(); } else if(inp) inp.disabled=true;
 }
 function options(it){
   const pl=pool(); const base=pl.length>=4?pl:ITEMS;
@@ -460,7 +522,7 @@ function showTip(){
 $('tipBtn').onclick=()=>{ if(!cur) return; if($('tip').classList.contains('on')) $('tip').classList.remove('on'); else showTip(); };
 $('saveOwn').onclick=()=>{ const v=$('ownInput').value.trim(); if(v) S.own[cur.k]=v; else delete S.own[cur.k]; save(); showTip(); };
 $('nextBtn').onclick=next;
-document.addEventListener('keydown',e=>{ if(e.key==='Enter' && answered && document.activeElement.tagName!=='TEXTAREA'){ e.preventDefault(); next(); } });
+document.addEventListener('keydown',e=>{ if(e.key==='Enter' && answered && !['TEXTAREA','INPUT','BUTTON'].includes(e.target.tagName)){ e.preventDefault(); next(); } });
 
 function updateStats(){
   $('sGood').textContent=S.good; $('sBad').textContent=S.bad;
@@ -499,7 +561,7 @@ $('resetBtn').onclick=openReset; $('resetBtn2').onclick=openReset;
 $('resetNo').onclick=()=>$('resetModal').classList.remove('on');
 $('resetModal').onclick=e=>{ if(e.target.id==='resetModal') $('resetModal').classList.remove('on'); };
 $('resetYes').onclick=()=>{
-  S={stats:{},good:0,bad:0,qn:0,own:$('resetOwn').checked?{}:S.own};
+  S={stats:{},good:0,bad:0,qn:0,typeOnly:S.typeOnly,own:$('resetOwn').checked?{}:S.own};
   ITEMS.forEach(i=>S.stats[i.k]={g:0,f:0,row:0,box:0,due:0});
   save(); streak=0; history=[]; updateStats(); $('resetModal').classList.remove('on');
   if($('overview').classList.contains('on')) renderOverview(); else next();
@@ -556,6 +618,8 @@ vp.addEventListener('click',()=>{ setTimeout(()=>{ Z.dragged=false; },0); },true
 window.addEventListener('resize',()=>applyZ(false));
 applyZ(false);
 
+$('typeOnly').checked=!!S.typeOnly;
+$('typeOnly').onchange=e=>{ S.typeOnly=e.target.checked; save(); next(); };
 updateStats(); next();
 </script>
 </body>
